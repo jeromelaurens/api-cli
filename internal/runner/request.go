@@ -72,7 +72,7 @@ func (c *CLI) runRequest(ctx context.Context, args []string) int {
 	if profile.ReadOnly && isMutation(cmd.Method) {
 		return c.writeRequestError(codedError(CodeProfileReadOnly, "profile %s is read-only and rejects %s", cmd.Profile, cmd.Method), nil, meta)
 	}
-	if profile.Auth.Scheme == "query" {
+	if profile.Key == "" && profile.Auth.Scheme == "query" {
 		collides, err := queryHasParam(cmd.Query, profile.Auth.Param)
 		if err != nil {
 			return c.writeRequestError(err, nil, meta)
@@ -92,19 +92,28 @@ func (c *CLI) runRequest(ctx context.Context, args []string) int {
 	}
 
 	redactor := NewOutputRedactor()
-	credentials, err := c.loadRequestCredentials(cmd.Profile, profile, redactor)
+	var credentials map[string]string
+	var key keyAuth
+	if profile.Key != "" {
+		key, err = c.resolveKey(cmd.Profile, profile, redactor)
+	} else {
+		credentials, err = c.loadRequestCredentials(cmd.Profile, profile, redactor)
+	}
 	if err != nil {
 		return c.writeRequestError(err, redactor, meta)
 	}
 
 	rawQuery := cmd.Query
-	if profile.Auth.Scheme == "query" {
+	if profile.Key == "" && profile.Auth.Scheme == "query" {
 		value := credentials[profile.Auth.Credential]
 		rawQuery = appendRawQuery(rawQuery, profile.Auth.Param, value)
 	}
 	target, err := apicall.BuildTarget(profile.BaseURL, cmd.Path, rawQuery)
 	if err != nil {
 		return c.writeRequestError(codedError(CodeInvalidRequestPath, "%s", err.Error()), redactor, meta)
+	}
+	if key.base != nil {
+		rebase(target, key.base)
 	}
 	redactor.Register(target.String())
 
@@ -132,7 +141,11 @@ func (c *CLI) runRequest(ctx context.Context, args []string) int {
 	if body != nil && req.Header.Get("Content-Type") == "" && json.Valid(bytes.TrimSpace(body)) {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	applyAuth(req, target, profile.Auth, credentials, redactor)
+	if key.base != nil {
+		req.Header.Set(key.header, key.value)
+	} else {
+		applyAuth(req, target, profile.Auth, credentials, redactor)
+	}
 	redactor.Register(target.String())
 
 	resp, err := c.HTTPClient.Do(req)

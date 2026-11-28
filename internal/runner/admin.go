@@ -114,14 +114,18 @@ func profileCreateAuthSchemePromptLabel() string {
 
 func writeProfileText(out io.Writer, name string, profile Profile) {
 	fmt.Fprintf(out, "Profile: %s\nService: %s\nBase URL: %s\nRead only: %t\nAuth scheme: %s\n", name, profile.Service, profile.BaseURL, profile.ReadOnly, profile.Auth.Scheme)
-	switch profile.Auth.Scheme {
-	case "bearer":
+	if profile.Key != "" {
+		fmt.Fprintf(out, "Key: %s (Cockpit's Secret Manager)\nHeader: %s\n", profile.Key, keyHeaderOf(profile.Auth))
+	}
+	switch scheme := profile.Auth.Scheme; {
+	case profile.Key != "":
+	case scheme == "bearer":
 		fmt.Fprintf(out, "Credential: %s\n", profile.Auth.Credential)
-	case "header":
+	case scheme == "header":
 		fmt.Fprintf(out, "Header: %s\nCredential: %s\n", profile.Auth.Header, profile.Auth.Credential)
-	case "query":
+	case scheme == "query":
 		fmt.Fprintf(out, "Query parameter: %s\nCredential: %s\n", profile.Auth.Param, profile.Auth.Credential)
-	case "basic":
+	case scheme == "basic":
 		fmt.Fprintf(out, "Username credential: %s\nPassword credential: %s\n", profile.Auth.UsernameCredential, profile.Auth.PasswordCredential)
 	}
 	names := make([]string, 0, len(profile.Headers))
@@ -421,16 +425,19 @@ func (c *CLI) buildProfileUpdate(profileName string, existing Profile, defaultHe
 	if err != nil {
 		return Profile{}, err
 	}
-	scheme, err := c.promptRequired(profileCreateAuthSchemePromptLabel(), existing.Auth.Scheme)
-	if err != nil {
-		return Profile{}, err
+	auth := existing.Auth
+	if existing.Key == "" {
+		scheme, err := c.promptRequired(profileCreateAuthSchemePromptLabel(), existing.Auth.Scheme)
+		if err != nil {
+			return Profile{}, err
+		}
+		scheme = strings.ToLower(scheme)
+		auth, err = c.promptAuthConfig(scheme, profileUpdateAuthDefaults(existing.Auth, scheme), c.promptRequired)
+		if err != nil {
+			return Profile{}, err
+		}
 	}
-	scheme = strings.ToLower(scheme)
-	auth, err := c.promptAuthConfig(scheme, profileUpdateAuthDefaults(existing.Auth, scheme), c.promptRequired)
-	if err != nil {
-		return Profile{}, err
-	}
-	profile := Profile{Service: service, BaseURL: baseURL, ReadOnly: readOnly, Auth: auth, Headers: headers}
+	profile := Profile{Service: service, BaseURL: baseURL, ReadOnly: readOnly, Auth: auth, Headers: headers, Key: existing.Key}
 	if err := ValidateCatalog(Catalog{SchemaVersion: 1, Profiles: map[string]Profile{profileName: profile}}); err != nil {
 		return Profile{}, err
 	}
@@ -671,6 +678,9 @@ func (c *CLI) runSecretList(profileFilter string, check bool, jsonMode bool) int
 	for _, name := range names {
 		profile := catalog.Profiles[name]
 		fmt.Fprintf(c.Out, "Profile: %s\n", name)
+		if profile.Key != "" {
+			fmt.Fprintf(c.Out, "  key %s (Cockpit's Secret Manager)\n", profile.Key)
+		}
 		for _, credential := range sortedCredentials(profile) {
 			if check {
 				present, err := c.credentialPresent(profile.Service, credential)
@@ -688,6 +698,7 @@ func (c *CLI) runSecretList(profileFilter string, check bool, jsonMode bool) int
 
 type secretProfilePayload struct {
 	Profile     string                     `json:"profile"`
+	Key         string                     `json:"key,omitempty"`
 	Credentials []secretCredentialListItem `json:"credentials"`
 }
 
@@ -711,7 +722,7 @@ func (c *CLI) secretProfilePayload(catalog *Catalog, profileName string, check b
 		}
 		items = append(items, item)
 	}
-	return secretProfilePayload{Profile: profileName, Credentials: items}, nil
+	return secretProfilePayload{Profile: profileName, Key: profile.Key, Credentials: items}, nil
 }
 
 func (c *CLI) credentialPresent(service string, credential string) (bool, error) {
@@ -733,6 +744,9 @@ func (c *CLI) validateCredentialRef(profileName string, credential string) (Prof
 	profile, err := lookupProfile(catalog, profileName)
 	if err != nil {
 		return Profile{}, err
+	}
+	if profile.Key != "" {
+		return Profile{}, codedError(CodeInvalidArgs, "profile %s takes its value from key %s of Cockpit's Secret Manager: set it in Cockpit, Settings › Secret Manager", profileName, profile.Key)
 	}
 	for _, expected := range requiredCredentials(profile) {
 		if credential == expected {

@@ -48,7 +48,11 @@ github.com/jeromelaurens/api-cli
   the redactor before emitting output.
 - There is no MCP server and no third-party API broker in v1.
 
-See [ADR-0001](docs/adr/0001-local-cli-with-os-keyring.md).
+- A profile may instead name a key of Cockpit's Secret Manager (`key`, below):
+  inside a Cockpit call, `api` never holds its value.
+
+See [ADR-0001](docs/adr/0001-local-cli-with-os-keyring.md) and
+[ADR-0002](docs/adr/0002-keys-from-cockpit-secret-manager.md).
 
 ## Profile Catalog
 
@@ -124,6 +128,45 @@ Profile names and credential names use `[a-zA-Z0-9._-]+`.
 
 See [docs/profiles/examples.json](docs/profiles/examples.json) for placeholder
 profiles covering the initial target services.
+
+## Keys from Cockpit's Secret Manager
+
+A profile with `key` takes its value from a key of Cockpit's Secret Manager
+instead of the keyring, and names no credential. Its `auth` only says which
+header the value goes in: `bearer` and `basic` for `Authorization`, `header`
+for `auth.header`; `query` cannot take a key, since the value always goes in a
+header (Pipedrive takes `x-api-token`).
+
+```json
+"pipedrive": {
+  "service": "pipedrive",
+  "baseURL": "https://api.pipedrive.com/v1",
+  "readOnly": false,
+  "key": "pipedrive",
+  "auth": {"scheme": "header", "header": "x-api-token"}
+}
+```
+
+- **In a Cockpit call whose bot has the key**, Cockpit gives the call
+  `COCKPIT_KEY_<KEY>_URL` (the key's route on the call's relay, `-` as `_`,
+  upper case) and `COCKPIT_KEY_TOKEN`. `api` sends the request to the route
+  with the token in the key's header (`Bearer <token>` in `Authorization`,
+  the token alone in another header); the relay swaps it for the value,
+  formatted by the key, and lets through only the key's rules (403 else).
+- **Elsewhere** (a Terminal, a plugin outside the sandbox), `api` reads the
+  Secret Manager's folder, `API_VAULT` or
+  `<user config dir>/Cockpit/plugins/secret-manager`: the key in `keys.json`
+  (its `upstream`, `header`, `format`), its value in `vault/<key>.key`. It
+  refuses a key whose class is `confidential`, which opens only to a call
+  during the person's agreement.
+- **The value goes to the key's upstream alone.** The request's path is the
+  profile's base path then the request's, cleaned
+  (`/../api/v2/deals` gives `/api/v2/deals`), sent under the route or the
+  upstream; so a key that `api` uses has the service's origin as upstream
+  (`https://api.pipedrive.com`) and its rules restrict the paths. Outside a
+  call, a profile whose host or header differs from the key's is refused.
+- `api secret set|delete` refuse a key profile: its value is set in Cockpit,
+  Settings › Secret Manager.
 
 ## Auth Schemes
 

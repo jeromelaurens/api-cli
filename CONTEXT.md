@@ -24,6 +24,10 @@ _Avoid_: raw request, direct request
 A confidential value stored outside model-visible configuration and used by an **API Profile**.
 _Avoid_: token, secret, API key
 
+**Key**:
+A **Credential** kept by Cockpit's Secret Manager, named by an **API Profile** instead of keyring credentials; inside a Cockpit call, its value is added by the call's relay and never reaches the CLI.
+_Avoid_: vault entry
+
 **Auth Scheme**:
 A non-secret rule that defines how an **API Profile** applies its **Credentials** to an **API Request**.
 _Avoid_: auth type, credential type

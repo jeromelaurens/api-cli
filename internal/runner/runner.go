@@ -14,6 +14,7 @@ type CLI struct {
 	Env             map[string]string
 	HomeDir         string
 	ProfilesPath    string
+	VaultDir        string
 	CredentialStore CredentialStore
 	HTTPClient      HTTPDoer
 }
@@ -62,6 +63,9 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 		return c.writeAdminError(err, false)
 	}
 	c.ProfilesPath = ResolveProfilesPath(global.ProfilesPath, c.Env, c.HomeDir)
+	if c.VaultDir == "" {
+		c.VaultDir = ResolveVaultDir(c.Env)
+	}
 
 	if global.Help || len(rest) == 0 {
 		fmt.Fprint(c.Out, HelpText(""))

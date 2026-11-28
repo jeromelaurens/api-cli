@@ -29,6 +29,9 @@ type Profile struct {
 	ReadOnly bool              `json:"readOnly"`
 	Auth     AuthConfig        `json:"auth"`
 	Headers  map[string]string `json:"headers,omitempty"`
+	// Key names a key of Cockpit's Secret Manager, which then gives the
+	// profile its value instead of the keyring (vault.go).
+	Key string `json:"key,omitempty"`
 }
 
 type AuthConfig struct {
@@ -149,7 +152,11 @@ func ValidateCatalog(catalog Catalog) error {
 		if err := validateBaseURL(name, profile.BaseURL); err != nil {
 			return err
 		}
-		if err := validateAuth(name, profile.Auth); err != nil {
+		if profile.Key != "" {
+			if err := validateKeyAuth(name, profile); err != nil {
+				return err
+			}
+		} else if err := validateAuth(name, profile.Auth); err != nil {
 			return err
 		}
 		for header, value := range profile.Headers {
@@ -174,6 +181,9 @@ func sortedProfileNames(catalog *Catalog) []string {
 }
 
 func requiredCredentials(profile Profile) []string {
+	if profile.Key != "" {
+		return nil
+	}
 	switch profile.Auth.Scheme {
 	case "bearer", "header", "query":
 		return []string{profile.Auth.Credential}
