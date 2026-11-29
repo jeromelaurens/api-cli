@@ -41,6 +41,11 @@ Forbidden headers:
 Auth schemes:
   bearer, header, query, basic.
 
+Injected credentials:
+  A profile with "inject": {"urlEnv": "...", "tokenEnv": "..."} takes its credential from a sandbox's proxy
+  when tokenEnv is set: the request goes to urlEnv, the token in the profile's auth header, and the keyring
+  is not read. Without tokenEnv, the profile reads the keyring. See api request --help.
+
 Examples:
   api request billing GET /invoices --query "limit=10"
   api profile list --json
@@ -62,6 +67,13 @@ Request policy:
 
 Response envelope:
   JSON body uses body, UTF-8 text uses bodyText, binary uses bodyBase64.
+  injected names the profile's variables when the credential was injected.
+
+Injected credential:
+  When the profile's inject.tokenEnv is set and not empty, the request goes to the URL in inject.urlEnv,
+  the profile's base path then the path appended, with Authorization: Bearer <token> (schemes bearer and
+  basic) or <auth.header>: <token> (scheme header). The keyring is never read then, even after a 401 or
+  403: the answer is the proxy's. tokenEnv set without urlEnv stops with credential_missing.
 
 Forbidden headers:
   Authorization, Cookie, Set-Cookie, User-Agent, and profile-managed auth headers.
