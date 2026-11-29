@@ -155,7 +155,7 @@ header (Pipedrive takes `x-api-token`).
   formatted by the key, and lets through only the key's rules (403 else).
 - **Elsewhere** (a Terminal, a plugin outside the sandbox), `api` reads the
   Secret Manager's folder, `API_VAULT` or
-  `<user config dir>/Cockpit/plugins/secret-manager`: the key in `keys.json`
+  `~/cockpit-data/plugins/secret-manager`: the key in `keys.json`
   (its `upstream`, `header`, `format`), its value in `vault/<key>.key`. It
   refuses a key whose class is `confidential`, which opens only to a call
   during the person's agreement.

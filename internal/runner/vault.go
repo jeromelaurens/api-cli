@@ -49,17 +49,19 @@ type keyAuth struct {
 	value  string
 }
 
-// ResolveVaultDir is the Secret Manager's folder: API_VAULT, else Cockpit's
-// default data folder's.
+// ResolveVaultDir is the Secret Manager's folder: API_VAULT, else the one
+// the plugin runs in, plugins/secret-manager of Cockpit's engine data folder
+// (~/cockpit-data); not the folder of its program, under the user config
+// dir.
 func ResolveVaultDir(env map[string]string) string {
 	if value := env[envVault]; value != "" {
 		return value
 	}
-	config, err := os.UserConfigDir()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(config, "Cockpit", "plugins", "secret-manager")
+	return filepath.Join(home, "cockpit-data", "plugins", "secret-manager")
 }
 
 // keyURLEnv is the variable that gives a call the route of the key name.

@@ -250,3 +250,16 @@ func link(t *testing.T, path string) {
 type doerFunc func(*http.Request) (*http.Response, error)
 
 func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Without API_VAULT, the Secret Manager's folder is the one the plugin runs
+// in, under Cockpit's engine data folder, not its program's.
+func TestTheVaultIsThePluginsDataFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got, want := ResolveVaultDir(map[string]string{}), filepath.Join(home, "cockpit-data", "plugins", "secret-manager"); got != want {
+		t.Errorf("the vault without API_VAULT: %s, want %s", got, want)
+	}
+	if got := ResolveVaultDir(map[string]string{"API_VAULT": "/elsewhere"}); got != "/elsewhere" {
+		t.Errorf("the vault with API_VAULT: %s, want /elsewhere", got)
+	}
+}
