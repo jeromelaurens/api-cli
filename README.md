@@ -47,8 +47,12 @@ github.com/jeromelaurens/api-cli
 - The CLI registers every loaded credential and credential-derived value with
   the redactor before emitting output.
 - There is no MCP server and no third-party API broker in v1.
+- In a sandbox whose proxy injects credentials, a profile can take a token
+  from the proxy instead of the keyring (`inject`, below): `api` then never
+  holds the real credential.
 
-See [ADR-0001](docs/adr/0001-local-cli-with-os-keyring.md).
+See [ADR-0001](docs/adr/0001-local-cli-with-os-keyring.md) and
+[ADR-0002](docs/adr/0002-credentials-injected-by-a-sandbox-proxy.md).
 
 ## Profile Catalog
 
@@ -124,6 +128,53 @@ Profile names and credential names use `[a-zA-Z0-9._-]+`.
 
 See [docs/profiles/examples.json](docs/profiles/examples.json) for placeholder
 profiles covering the initial target services.
+
+## Injected Credentials
+
+A sandbox can keep credentials out of the agent's process with a proxy: the
+process gets the URL of the proxy's route for a service and a session token,
+and the proxy puts the real credential in place of the token on the way to the
+service, on its own rules. A profile names the two variables in `inject`, and
+keeps its keyring auth for when they are not given:
+
+```json
+"pipedrive": {
+  "service": "pipedrive",
+  "baseURL": "https://api.pipedrive.com/v1",
+  "readOnly": false,
+  "auth": {"scheme": "header", "header": "x-api-token", "credential": "api-token"},
+  "inject": {"urlEnv": "PIPEDRIVE_BASE_URL", "tokenEnv": "PIPEDRIVE_TOKEN"}
+}
+```
+
+- **`tokenEnv` set and not empty**: the request goes to the URL in `urlEnv`,
+  its path being the profile's base path then the request's, cleaned
+  (`/../api/v2/deals` under `/v1` gives `/api/v2/deals`, so a path never
+  leaves the route). The token goes where the scheme puts the credential:
+  `Authorization: Bearer <token>` for `bearer` and `basic` (the proxy puts
+  the service's own format in its place, `Basic ...` included), the token
+  alone in `auth.header` for `header`. It is redacted like a credential, and
+  the response envelope names the variables in `injected`.
+- **The keyring is never read then**, whatever the proxy answers: a 401 or a
+  403 is the response. `tokenEnv` set without `urlEnv` stops with
+  `credential_missing`, naming both.
+- **`tokenEnv` unset or empty**: the profile reads the keyring, as without
+  `inject`.
+- `query` profiles cannot declare `inject`: a proxy injects headers.
+- In a Terminal, a person may put a real credential in `tokenEnv` and the
+  service's URL in `urlEnv`, as with `GH_TOKEN`.
+
+With [nono](https://nono.sh), `--credential <service>`
+gives the process `<SERVICE>_BASE_URL` and the session token in the
+credential's `env_var`; a profile names those two. Cockpit's relay gives
+`COCKPIT_KEY_<KEY>_URL` and `COCKPIT_KEY_TOKEN` to an agent whose bot holds
+the key:
+
+```json
+"inject": {"urlEnv": "COCKPIT_KEY_PIPEDRIVE_URL", "tokenEnv": "COCKPIT_KEY_TOKEN"}
+```
+
+`inject` is written in the catalog; `profile update` keeps it.
 
 ## Auth Schemes
 

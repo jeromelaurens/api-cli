@@ -29,6 +29,9 @@ type Profile struct {
 	ReadOnly bool              `json:"readOnly"`
 	Auth     AuthConfig        `json:"auth"`
 	Headers  map[string]string `json:"headers,omitempty"`
+	// Inject names the variables of a credential a sandbox's proxy
+	// injects (inject.go); the keyring stays the fallback.
+	Inject *Injection `json:"inject,omitempty"`
 }
 
 type AuthConfig struct {
@@ -150,6 +153,9 @@ func ValidateCatalog(catalog Catalog) error {
 			return err
 		}
 		if err := validateAuth(name, profile.Auth); err != nil {
+			return err
+		}
+		if err := validateInjection(name, profile); err != nil {
 			return err
 		}
 		for header, value := range profile.Headers {

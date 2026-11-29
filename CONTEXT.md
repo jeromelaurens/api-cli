@@ -24,6 +24,10 @@ _Avoid_: raw request, direct request
 A confidential value stored outside model-visible configuration and used by an **API Profile**.
 _Avoid_: token, secret, API key
 
+**Injected Credential**:
+A session token and the URL of a sandbox proxy's route, given to the CLI in environment variables an **API Profile** names; the proxy swaps the token for the real **Credential**, so the CLI never holds it and does not read the keyring.
+_Avoid_: key, phantom token, relay credential
+
 **Auth Scheme**:
 A non-secret rule that defines how an **API Profile** applies its **Credentials** to an **API Request**.
 _Avoid_: auth type, credential type
@@ -48,6 +52,7 @@ _Avoid_: anonymization, sanitization
 - An **API Request** targets exactly one **API Profile**.
 - An **API Profile** has one **Auth Scheme** and one or more **Credentials**.
 - **API Profiles** of the same **API Service** share their **Credentials**: each is stored once per service.
+- An **API Profile** may name the variables of an **Injected Credential**; when its token is given, it replaces the profile's **Credentials** for the **API Request**, else the keyring serves them.
 - A **Mutation** is a kind of **API Request**.
 - A **Response Envelope** is emitted for every **API Request** result.
 - **Redaction** applies to credentials and credential-derived values known to the CLI.

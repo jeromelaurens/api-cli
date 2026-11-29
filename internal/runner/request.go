@@ -36,9 +36,10 @@ type requestCommand struct {
 }
 
 type requestMeta struct {
-	Profile string
-	Method  string
-	Path    string
+	Profile  string
+	Method   string
+	Path     string
+	Injected *Injection
 }
 
 func (c *CLI) runRequest(ctx context.Context, args []string) int {
@@ -92,8 +93,14 @@ func (c *CLI) runRequest(ctx context.Context, args []string) int {
 	}
 
 	redactor := NewOutputRedactor()
-	credentials, err := c.loadRequestCredentials(cmd.Profile, profile, redactor)
+	injected, err := c.injectedCredential(cmd.Profile, profile, redactor)
 	if err != nil {
+		return c.writeRequestError(err, redactor, meta)
+	}
+	var credentials map[string]string
+	if injected != nil {
+		meta.Injected = profile.Inject
+	} else if credentials, err = c.loadRequestCredentials(cmd.Profile, profile, redactor); err != nil {
 		return c.writeRequestError(err, redactor, meta)
 	}
 
@@ -105,6 +112,9 @@ func (c *CLI) runRequest(ctx context.Context, args []string) int {
 	target, err := apicall.BuildTarget(profile.BaseURL, cmd.Path, rawQuery)
 	if err != nil {
 		return c.writeRequestError(codedError(CodeInvalidRequestPath, "%s", err.Error()), redactor, meta)
+	}
+	if injected != nil {
+		rebase(target, injected.base)
 	}
 	redactor.Register(target.String())
 
@@ -132,7 +142,11 @@ func (c *CLI) runRequest(ctx context.Context, args []string) int {
 	if body != nil && req.Header.Get("Content-Type") == "" && json.Valid(bytes.TrimSpace(body)) {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	applyAuth(req, target, profile.Auth, credentials, redactor)
+	if injected != nil {
+		req.Header.Set(injected.header, injected.value)
+	} else {
+		applyAuth(req, target, profile.Auth, credentials, redactor)
+	}
 	redactor.Register(target.String())
 
 	resp, err := c.HTTPClient.Do(req)
@@ -443,6 +457,9 @@ func buildResponseEnvelope(meta requestMeta, resp *http.Response, body []byte) m
 		"path":    meta.Path,
 		"status":  resp.StatusCode,
 	}
+	if meta.Injected != nil {
+		envelope["injected"] = meta.Injected
+	}
 	if contentType := resp.Header.Get("Content-Type"); contentType != "" {
 		envelope["contentType"] = contentType
 	}
@@ -502,6 +519,9 @@ func (c *CLI) writeRequestError(err error, redactor *OutputRedactor, meta reques
 	}
 	if meta.Path != "" {
 		payload["path"] = meta.Path
+	}
+	if meta.Injected != nil {
+		payload["injected"] = meta.Injected
 	}
 	if redactor != nil {
 		writeRedactedJSON(c.Out, payload, redactor)

@@ -124,6 +124,9 @@ func writeProfileText(out io.Writer, name string, profile Profile) {
 	case "basic":
 		fmt.Fprintf(out, "Username credential: %s\nPassword credential: %s\n", profile.Auth.UsernameCredential, profile.Auth.PasswordCredential)
 	}
+	if profile.Inject != nil {
+		fmt.Fprintf(out, "Injected credential: URL from %s, token from %s (keyring unread while %s is set)\n", profile.Inject.URLEnv, profile.Inject.TokenEnv, profile.Inject.TokenEnv)
+	}
 	names := make([]string, 0, len(profile.Headers))
 	for name := range profile.Headers {
 		names = append(names, name)
@@ -430,7 +433,7 @@ func (c *CLI) buildProfileUpdate(profileName string, existing Profile, defaultHe
 	if err != nil {
 		return Profile{}, err
 	}
-	profile := Profile{Service: service, BaseURL: baseURL, ReadOnly: readOnly, Auth: auth, Headers: headers}
+	profile := Profile{Service: service, BaseURL: baseURL, ReadOnly: readOnly, Auth: auth, Headers: headers, Inject: existing.Inject}
 	if err := ValidateCatalog(Catalog{SchemaVersion: 1, Profiles: map[string]Profile{profileName: profile}}); err != nil {
 		return Profile{}, err
 	}
