@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -188,3 +189,64 @@ func TestKeyProfileCatalogAndSecretCommands(t *testing.T) {
 		t.Fatalf("refusal does not point to the Secret Manager: %s", result.stdout)
 	}
 }
+
+// The Secret Manager's read contract: a reader refuses its files when they
+// are links or wider than the plugin keeps them, and sends nothing.
+func TestKeyVaultFilesMustBePrivate(t *testing.T) {
+	keys := []vaultKey{{Name: "svc", Upstream: "https://svc.example.com", Class: "ordinary", SetAt: "2026-11-29T01:00:00+01:00"}}
+	tests := []struct {
+		name  string
+		spoil func(t *testing.T, dir string)
+	}{
+		{"keys.json readable by others", func(t *testing.T, dir string) { chmod(t, filepath.Join(dir, "keys.json"), 0o644) }},
+		{"vault folder open to others", func(t *testing.T, dir string) { chmod(t, filepath.Join(dir, "vault"), 0o755) }},
+		{"value readable by others", func(t *testing.T, dir string) { chmod(t, filepath.Join(dir, "vault", "svc.key"), 0o644) }},
+		{"keys.json a link", func(t *testing.T, dir string) { link(t, filepath.Join(dir, "keys.json")) }},
+		{"value a link", func(t *testing.T, dir string) { link(t, filepath.Join(dir, "vault", "svc.key")) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vault := writeVault(t, keys, map[string]string{"svc": "svc-value"})
+			tt.spoil(t, vault)
+			sent := false
+			client := doerFunc(func(*http.Request) (*http.Response, error) { sent = true; return nil, errors.New("must not send") })
+			catalog := keyCatalog(t, "p", "https://svc.example.com", "svc", `{"scheme": "bearer"}`)
+			result := runKeyCLI(t, map[string]string{}, vault, client, "--profiles", catalog, "request", "p", "GET", "/x")
+			assertJSONError(t, result.stdout, CodeCredentialMissing)
+			assertNoLeak(t, result.stdout+result.stderr, "svc-value")
+			if sent {
+				t.Fatal("a request was sent with an untrusted vault")
+			}
+		})
+	}
+}
+
+func chmod(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// link replaces path by a link to a copy of it kept 0600 elsewhere.
+func link(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), filepath.Base(path))
+	if err := os.WriteFile(target, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }

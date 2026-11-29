@@ -3,6 +3,7 @@ package runner
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -141,7 +142,14 @@ func (c *CLI) resolveKey(profileName string, profile Profile, redactor *OutputRe
 	if !strings.EqualFold(keyHeader, header) {
 		return keyAuth{}, codedError(CodeProfileCatalogInvalid, "profile %s sends its key in %s but key %s goes in %s", profileName, header, name, keyHeader)
 	}
-	data, err := os.ReadFile(filepath.Join(c.VaultDir, "vault", name+".key"))
+	if err := private(filepath.Join(c.VaultDir, "vault"), 0o700, true); err != nil {
+		return keyAuth{}, codedError(CodeCredentialMissing, "the Secret Manager's vault cannot be trusted: %v", err)
+	}
+	data, err := readPrivate(filepath.Join(c.VaultDir, "vault", name+".key"))
+	var untrusted *untrustedFile
+	if errors.As(err, &untrusted) {
+		return keyAuth{}, codedError(CodeCredentialMissing, "the value of key %s cannot be trusted: %v", name, err)
+	}
 	if err != nil || key.SetAt == "" {
 		return keyAuth{}, codedError(CodeCredentialMissing, "key %s has no value in the Secret Manager: set it in Cockpit, Settings › Secret Manager", name)
 	}
@@ -162,8 +170,12 @@ func (c *CLI) resolveKey(profileName string, profile Profile, redactor *OutputRe
 // readVaultKey is the key name of the Secret Manager's keys.json.
 func (c *CLI) readVaultKey(name string) (vaultKey, error) {
 	path := filepath.Join(c.VaultDir, "keys.json")
-	data, err := os.ReadFile(path)
+	data, err := readPrivate(path)
 	if err != nil {
+		var untrusted *untrustedFile
+		if errors.As(err, &untrusted) {
+			return vaultKey{}, codedError(CodeCredentialMissing, "the Secret Manager's keys.json cannot be trusted: %v", err)
+		}
 		if errors.Is(err, os.ErrNotExist) {
 			return vaultKey{}, codedError(CodeCredentialMissing, "key %s is not given to this call (no %s) and Cockpit's Secret Manager has no keys at %s", name, keyURLEnv(name), c.VaultDir)
 		}
@@ -181,6 +193,38 @@ func (c *CLI) readVaultKey(name string) (vaultKey, error) {
 		}
 	}
 	return vaultKey{}, codedError(CodeCredentialMissing, "Cockpit's Secret Manager has no key %s", name)
+}
+
+// untrustedFile is a file of the Secret Manager's folder a reader refuses,
+// as its read contract says: a link, or modes wider than its own.
+type untrustedFile struct{ path, why string }
+
+func (e *untrustedFile) Error() string { return e.path + " " + e.why }
+
+// private checks path as the Secret Manager keeps it: not a link, a folder
+// or a regular file as dir says, and exactly mode.
+func private(path string, mode os.FileMode, dir bool) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		return &untrustedFile{path, "is a link"}
+	case dir && !info.IsDir(), !dir && !info.Mode().IsRegular():
+		return &untrustedFile{path, "is not what the Secret Manager keeps there"}
+	case info.Mode().Perm() != mode:
+		return &untrustedFile{path, fmt.Sprintf("has mode %04o, not %04o", info.Mode().Perm(), mode)}
+	}
+	return nil
+}
+
+// readPrivate reads a file of the Secret Manager's folder kept 0600.
+func readPrivate(path string) ([]byte, error) {
+	if err := private(path, 0o600, false); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
 }
 
 // rebase moves target under base, as the relay forwards a route's request

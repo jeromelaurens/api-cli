@@ -10,7 +10,10 @@ sandbox serves the key: `api` sends the route a session token, the relay puts
 the value in, so the value never enters the agent's process, goes only to the
 key's upstream and only on its rules. Outside a call, `api` reads the Secret
 Manager's files (`keys.json`, `vault/<key>.key`), as any program of the person
-may.
+may, under the plugin's read contract: only the plugin writes them; a reader
+refuses a link, `keys.json` or a value not 0600 and `vault/` not 0700, a key
+without `set_at`, a confidential key, and sends the value only to the key's
+HTTPS upstream, in its header and format; it ignores fields it does not know.
 
 Consequences: `api` depends on the Secret Manager's folder and file format,
 outside a call, and on the variables `COCKPIT_KEY_<KEY>_URL` and
