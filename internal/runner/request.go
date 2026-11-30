@@ -143,13 +143,19 @@ func (c *CLI) runRequest(ctx context.Context, args []string) int {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if injected != nil {
-		req.Header.Set(injected.header, injected.value)
+		if injected.header != "" {
+			req.Header.Set(injected.header, injected.value)
+		}
 	} else {
 		applyAuth(req, target, profile.Auth, credentials, redactor)
 	}
 	redactor.Register(target.String())
 
-	resp, err := c.HTTPClient.Do(req)
+	client := c.HTTPClient
+	if injected != nil && injected.socket != "" {
+		client = unixClient(injected.socket)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
 			return c.writeRequestError(codedError(CodeRequestTimeout, "request timed out after %s", cmd.Timeout), redactor, meta)

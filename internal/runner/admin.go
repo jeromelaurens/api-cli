@@ -124,8 +124,13 @@ func writeProfileText(out io.Writer, name string, profile Profile) {
 	case "basic":
 		fmt.Fprintf(out, "Username credential: %s\nPassword credential: %s\n", profile.Auth.UsernameCredential, profile.Auth.PasswordCredential)
 	}
-	if profile.Inject != nil {
-		fmt.Fprintf(out, "Injected credential: URL from %s, token from %s (keyring unread while %s is set)\n", profile.Inject.URLEnv, profile.Inject.TokenEnv, profile.Inject.TokenEnv)
+	if inject := profile.Inject; inject != nil {
+		if inject.SocketEnv != "" {
+			fmt.Fprintf(out, "Injected credential: URL from %s, on the Unix socket from %s (keyring unread while %s is set)\n", inject.URLEnv, inject.SocketEnv, inject.SocketEnv)
+		}
+		if inject.TokenEnv != "" {
+			fmt.Fprintf(out, "Injected credential: URL from %s, token from %s (keyring unread while %s is set)\n", inject.URLEnv, inject.TokenEnv, inject.TokenEnv)
+		}
 	}
 	names := make([]string, 0, len(profile.Headers))
 	for name := range profile.Headers {

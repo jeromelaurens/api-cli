@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -46,13 +49,17 @@ func runInjectCLI(t *testing.T, env map[string]string, store CredentialStore, ar
 // the request it got, with status.
 func echoServer(t *testing.T, header string, status int) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(echoHandler(header, status))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func echoHandler(header string, status int) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(map[string]string{"path": r.URL.Path, "query": r.URL.RawQuery, "auth": r.Header.Get(header)})
-	}))
-	t.Cleanup(server.Close)
-	return server
+	})
 }
 
 func TestInjectedCredentialGoesToTheInjectedURL(t *testing.T) {
@@ -181,4 +188,60 @@ func bodyOf(t *testing.T, stdout string) map[string]any {
 		t.Fatalf("envelope = %s", stdout)
 	}
 	return envelope["body"].(map[string]any)
+}
+
+// unixEchoServer is echoServer on a Unix socket, whose path it gives.
+func unixEchoServer(t *testing.T, header string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "api") // short: a socket's path fits in 104 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "keys.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(echoHandler(header, http.StatusOK))
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+	return socket
+}
+
+// With its socket variable set, a profile's request goes on that socket,
+// whatever the URL's host, with no credential, the token's variable even
+// set: the socket's server adds it. Without it, the token serves.
+func TestTheInjectedSocketCarriesTheRequestWithoutACredential(t *testing.T) {
+	for _, inject := range []string{
+		`{"urlEnv": "CRM_BASE_URL", "socketEnv": "CRM_KEYS"}`,
+		`{"urlEnv": "CRM_BASE_URL", "tokenEnv": "CRM_TOKEN", "socketEnv": "CRM_KEYS"}`,
+	} {
+		socket := unixEchoServer(t, "X-Api-Token")
+		catalog := writeCatalog(t, `{"schemaVersion": 1, "profiles": {"crm": {
+			"service": "crm", "baseURL": "https://crm.example.com/v1", "readOnly": false,
+			"auth": {"scheme": "header", "header": "x-api-token", "credential": "api-token"},
+			"inject": `+inject+`}}}`)
+		env := map[string]string{"CRM_BASE_URL": "http://127.0.0.1:1/crm", "CRM_KEYS": socket, "CRM_TOKEN": "session-token"}
+
+		result := runInjectCLI(t, env, refusingStore{t}, "--profiles", catalog, "request", "crm", "GET", "/users/me")
+		if result.code != 0 {
+			t.Fatalf("%s: exit=%d stdout=%s", inject, result.code, result.stdout)
+		}
+		if body := bodyOf(t, result.stdout); body["path"] != "/crm/v1/users/me" || body["auth"] != "" {
+			t.Fatalf("%s: the socket got %v, want the path under the URL's and no credential", inject, body)
+		}
+	}
+
+	proxy := echoServer(t, "Authorization", http.StatusOK)
+	catalog := writeCatalog(t, `{"schemaVersion": 1, "profiles": {"crm": {
+		"service": "crm", "baseURL": "https://crm.example.com/v1", "readOnly": false,
+		"auth": {"scheme": "bearer", "credential": "api-token"},
+		"inject": {"urlEnv": "CRM_BASE_URL", "tokenEnv": "CRM_TOKEN", "socketEnv": "CRM_KEYS"}}}}`)
+	env := map[string]string{"CRM_BASE_URL": proxy.URL, "CRM_KEYS": "", "CRM_TOKEN": "session-token"}
+	result := runInjectCLI(t, env, refusingStore{t}, "--profiles", catalog, "request", "crm", "GET", "/users/me")
+	if body := bodyOf(t, result.stdout); result.code != 0 || body["auth"] != "Bearer [REDACTED]" {
+		t.Fatalf("without the socket: exit=%d stdout=%s, want the token", result.code, result.stdout)
+	}
 }

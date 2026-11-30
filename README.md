@@ -134,7 +134,7 @@ profiles covering the initial target services.
 A sandbox can keep credentials out of the agent's process with a proxy: the
 process gets the URL of the proxy's route for a service and a session token,
 and the proxy puts the real credential in place of the token on the way to the
-service, on its own rules. A profile names the two variables in `inject`, and
+service, on its own rules. A profile names the variables in `inject`, and
 keeps its keyring auth for when they are not given:
 
 ```json
@@ -158,20 +158,26 @@ keeps its keyring auth for when they are not given:
 - **The keyring is never read then**, whatever the proxy answers: a 401 or a
   403 is the response. `tokenEnv` set without `urlEnv` stops with
   `credential_missing`, naming both.
-- **`tokenEnv` unset or empty**: the profile reads the keyring, as without
-  `inject`.
+- **`socketEnv` set and not empty**: the request goes on that Unix socket,
+  to the URL in `urlEnv` as above, whatever its host, with no credential at
+  all: the socket's server knows the process by the kernel and adds what the
+  proxy wants. It takes precedence over `tokenEnv`, and the keyring is not
+  read either.
+- **`socketEnv` and `tokenEnv` unset or empty**: the profile reads the
+  keyring, as without `inject`.
 - `query` profiles cannot declare `inject`: a proxy injects headers.
 - In a Terminal, a person may put a real credential in `tokenEnv` and the
   service's URL in `urlEnv`, as with `GH_TOKEN`.
 
 With [nono](https://nono.sh), `--credential <service>`
 gives the process `<SERVICE>_BASE_URL` and the session token in the
-credential's `env_var`; a profile names those two. Cockpit's relay gives
-`COCKPIT_KEY_<KEY>_URL` and `COCKPIT_KEY_TOKEN` to an agent whose bot holds
-the key:
+credential's `env_var`; a profile names those two. Cockpit gives an agent
+whose bot holds the key `COCKPIT_KEY_<KEY>_URL` and its keys socket,
+`COCKPIT_KEYS`, which adds the relay's token itself (older Cockpit servers
+gave the token, `COCKPIT_KEY_TOKEN`):
 
 ```json
-"inject": {"urlEnv": "COCKPIT_KEY_PIPEDRIVE_URL", "tokenEnv": "COCKPIT_KEY_TOKEN"}
+"inject": {"urlEnv": "COCKPIT_KEY_PIPEDRIVE_URL", "socketEnv": "COCKPIT_KEYS", "tokenEnv": "COCKPIT_KEY_TOKEN"}
 ```
 
 `inject` is written in the catalog; `profile update` keeps it.
