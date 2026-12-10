@@ -409,3 +409,25 @@ func writeSingleProfileCatalog(t *testing.T, profileName string, baseURL string,
 		}
 	}`, profileName, profileName, baseURL, readOnly, authObject))
 }
+
+// A write on a keys socket may wait there for the review of the text it
+// posts: without --timeout it gets longer than a read or a direct write.
+func TestAWriteOnAKeysSocketWaitsLongerForItsReview(t *testing.T) {
+	cases := []struct {
+		method  string
+		socket  bool
+		timeout time.Duration
+		want    time.Duration
+	}{
+		{"POST", true, 0, socketWriteTimeout},
+		{"GET", true, 0, defaultTimeout},
+		{"POST", false, 0, defaultTimeout},
+		{"POST", true, time.Second, time.Second},
+	}
+	for _, c := range cases {
+		cmd := requestCommand{Method: c.method, Timeout: c.timeout}
+		if got := cmd.timeout(c.socket); got != c.want {
+			t.Errorf("%s socket=%v --timeout=%s: %s, want %s", c.method, c.socket, c.timeout, got, c.want)
+		}
+	}
+}

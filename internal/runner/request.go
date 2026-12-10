@@ -20,7 +20,10 @@ import (
 )
 
 const (
-	defaultTimeout      = 30 * time.Second
+	defaultTimeout = 30 * time.Second
+	// socketWriteTimeout: a write on a keys socket may wait there for the
+	// review of the text it posts before it goes (Cockpit's ADR 0135).
+	socketWriteTimeout  = 3 * time.Minute
 	defaultMaxBodyBytes = 5 * 1024 * 1024
 )
 
@@ -118,6 +121,7 @@ func (c *CLI) runRequest(ctx context.Context, args []string) int {
 	}
 	redactor.Register(target.String())
 
+	cmd.Timeout = cmd.timeout(injected != nil && injected.socket != "")
 	reqCtx, cancel := context.WithTimeout(ctx, cmd.Timeout)
 	defer cancel()
 
@@ -183,8 +187,20 @@ func (c *CLI) runRequest(ctx context.Context, args []string) int {
 	return 1
 }
 
+// timeout is the request's: its --timeout, else 30 s, or longer for a write
+// on a keys socket (socket).
+func (cmd requestCommand) timeout(socket bool) time.Duration {
+	switch {
+	case cmd.Timeout > 0:
+		return cmd.Timeout
+	case socket && isMutation(cmd.Method):
+		return socketWriteTimeout
+	}
+	return defaultTimeout
+}
+
 func parseRequestArgs(args []string) (requestCommand, error) {
-	cmd := requestCommand{Timeout: defaultTimeout, MaxBodyBytes: defaultMaxBodyBytes}
+	cmd := requestCommand{MaxBodyBytes: defaultMaxBodyBytes}
 	positionals := make([]string, 0, 3)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
